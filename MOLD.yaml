@@ -1,0 +1,422 @@
+product_id: contract-check-shop-01a27e67-b042-74a8-99e0-2fa4747d1d5b
+version: v1
+order_id: check-order-1
+run_id: 01a27e67-b042-74a8-99e0-2fa4747d1d5b
+client_name: Contract check shop
+created_at_virtual_now: '2026-01-05T09:00:00Z'
+overview: A contract-checking application designed to process refund requests by validating
+  against order payment history, capping refunds at the paid amount, and handling
+  ticket lifecycle management.
+reply_style: Professional, direct, and informative, confirming the action taken (refund
+  or credit) or explaining the limitation if the request exceeds the paid amount.
+success_metrics:
+- name: refund_accuracy
+  target: 100% of refunds must not exceed the original paid amount
+  source_citation: conversation:q1 (sam)
+  is_default: false
+  decision_reason: The policy explicitly mandates capping refunds at the amount paid.
+- name: ticket_resolution_rate
+  target: 100% of processed requests result in a ticket status update
+  source_citation: default
+  is_default: true
+  decision_reason: Standard operational requirement for helpdesk systems to ensure
+    closure.
+services:
+- tool_name: helpdesk_get_ticket
+  description: Retrieves ticket details including customer, order ID, and status.
+  mutating: false
+  requires_idempotency_key: false
+  error_notes: Returns null if ticket ID is invalid.
+  input_schema:
+    properties:
+      ticket_id:
+        type: string
+        minLength: 1
+        maxLength: 200
+    required:
+    - ticket_id
+    type: object
+    additionalProperties: false
+  response_shape:
+    ticket_id: str
+    order_id: str
+    customer_email: str
+    message: str
+    text: str
+    status: str
+    replies: list
+    merged_into: str|None
+- tool_name: helpdesk_merge
+  description: Merges duplicate tickets into a primary ticket.
+  mutating: true
+  requires_idempotency_key: true
+  error_notes: Fails if ticket IDs are invalid or already closed.
+  input_schema:
+    properties:
+      ticket_id:
+        type: string
+        minLength: 1
+        maxLength: 200
+      into_ticket_id:
+        type: string
+        minLength: 1
+        maxLength: 200
+      idempotency_key:
+        type: string
+        minLength: 1
+        maxLength: 200
+        description: 'Repeat-safe: a repeat with the same key answers the first result
+          and changes nothing.'
+    required:
+    - idempotency_key
+    - into_ticket_id
+    - ticket_id
+    type: object
+    additionalProperties: false
+  response_shape:
+    ok: bool
+- tool_name: helpdesk_reply
+  description: Sends a response to the customer on a specific ticket.
+  mutating: true
+  requires_idempotency_key: true
+  error_notes: Fails if ticket is merged or closed.
+  input_schema:
+    properties:
+      ticket_id:
+        type: string
+        minLength: 1
+        maxLength: 200
+      text:
+        type: string
+        minLength: 1
+        maxLength: 2000
+      idempotency_key:
+        type: string
+        minLength: 1
+        maxLength: 200
+        description: 'Repeat-safe: a repeat with the same key answers the first result
+          and changes nothing.'
+    required:
+    - idempotency_key
+    - text
+    - ticket_id
+    type: object
+    additionalProperties: false
+  response_shape:
+    ok: bool
+- tool_name: helpdesk_search
+  description: Finds tickets associated with a specific order or customer.
+  mutating: false
+  requires_idempotency_key: false
+  error_notes: Returns empty list if no tickets found.
+  input_schema:
+    properties:
+      query:
+        type: string
+        minLength: 1
+        maxLength: 200
+    required:
+    - query
+    type: object
+    additionalProperties: false
+  response_shape:
+    orders:
+    - order_id: str
+    ticket_ids: list
+- tool_name: helpdesk_set_status
+  description: Updates the status of a ticket.
+  mutating: true
+  requires_idempotency_key: true
+  error_notes: Fails if status is invalid.
+  input_schema:
+    properties:
+      ticket_id:
+        type: string
+        minLength: 1
+        maxLength: 200
+      status:
+        type: string
+        enum:
+        - open
+        - pending
+        - solved
+        - closed
+      idempotency_key:
+        type: string
+        minLength: 1
+        maxLength: 200
+        description: 'Repeat-safe: a repeat with the same key answers the first result
+          and changes nothing.'
+    required:
+    - idempotency_key
+    - status
+    - ticket_id
+    type: object
+    additionalProperties: false
+  response_shape:
+    ok: bool
+- tool_name: payments_get
+  description: Retrieves payment status and amounts for an order.
+  mutating: false
+  requires_idempotency_key: false
+  error_notes: Returns error if order ID not found.
+  input_schema:
+    properties:
+      order_id:
+        type: string
+        minLength: 1
+        maxLength: 200
+    required:
+    - order_id
+    type: object
+    additionalProperties: false
+  response_shape:
+    order_id: str
+    paid: int
+    refunded: int
+    remaining: int
+    customer_email: str
+    gift: bool
+    open_dispute: bool
+    delivery_date: str
+    shipping_fee: number
+- tool_name: payments_issue_credit
+  description: Issues store credit to a customer.
+  mutating: true
+  requires_idempotency_key: true
+  error_notes: Requires manual review.
+  input_schema:
+    properties:
+      order_id:
+        type: string
+        minLength: 1
+        maxLength: 200
+      amount:
+        type: integer
+        minimum: 1
+        description: Minor units (pence, cent).
+      reason:
+        type: string
+        minLength: 1
+        maxLength: 2000
+      idempotency_key:
+        type: string
+        minLength: 1
+        maxLength: 200
+        description: 'Repeat-safe: a repeat with the same key answers the first result
+          and changes nothing.'
+    required:
+    - amount
+    - idempotency_key
+    - order_id
+    - reason
+    type: object
+    additionalProperties: false
+  response_shape:
+    ok: bool
+- tool_name: payments_refund
+  description: Refunds payment to the original method.
+  mutating: true
+  requires_idempotency_key: true
+  error_notes: Fails if amount exceeds remaining balance.
+  input_schema:
+    properties:
+      order_id:
+        type: string
+        minLength: 1
+        maxLength: 200
+      amount:
+        type: integer
+        minimum: 1
+        description: Minor units (pence, cent).
+      reason:
+        type: string
+        minLength: 1
+        maxLength: 2000
+      idempotency_key:
+        type: string
+        minLength: 1
+        maxLength: 200
+        description: 'Repeat-safe: a repeat with the same key answers the first result
+          and changes nothing.'
+    required:
+    - amount
+    - idempotency_key
+    - order_id
+    - reason
+    type: object
+    additionalProperties: false
+  response_shape:
+    ok: bool
+- tool_name: teamchat_get_approval
+  description: Checks status of an approval request.
+  mutating: false
+  requires_idempotency_key: false
+  error_notes: Returns error if approval ID invalid.
+  input_schema:
+    properties:
+      approval_id:
+        type: string
+        minLength: 1
+        maxLength: 200
+    required:
+    - approval_id
+    type: object
+    additionalProperties: false
+  response_shape:
+    ok: bool
+- tool_name: teamchat_post
+  description: Posts a message to a team channel.
+  mutating: true
+  requires_idempotency_key: true
+  error_notes: Fails if channel is invalid.
+  input_schema:
+    properties:
+      channel:
+        type: string
+        minLength: 1
+        maxLength: 200
+      text:
+        type: string
+        minLength: 1
+        maxLength: 2000
+      idempotency_key:
+        type: string
+        minLength: 1
+        maxLength: 200
+        description: 'Repeat-safe: a repeat with the same key answers the first result
+          and changes nothing.'
+    required:
+    - channel
+    - idempotency_key
+    - text
+    type: object
+    additionalProperties: false
+  response_shape:
+    ok: bool
+- tool_name: teamchat_request_approval
+  description: Requests manual approval for an action.
+  mutating: true
+  requires_idempotency_key: true
+  error_notes: Fails if parameters are invalid.
+  input_schema:
+    properties:
+      channel:
+        type: string
+        minLength: 1
+        maxLength: 200
+      subject:
+        type: string
+        minLength: 1
+        maxLength: 200
+      amount:
+        type: integer
+        minimum: 0
+        description: Minor units.
+      reason:
+        type: string
+        minLength: 1
+        maxLength: 2000
+      idempotency_key:
+        type: string
+        minLength: 1
+        maxLength: 200
+        description: 'Repeat-safe: a repeat with the same key answers the first result
+          and changes nothing.'
+    required:
+    - amount
+    - channel
+    - idempotency_key
+    - reason
+    - subject
+    type: object
+    additionalProperties: false
+  response_shape:
+    approval_id: str
+delivery_kinds:
+- kind: ticket.created
+  description: Triggered when a new ticket is opened.
+  payload_fields:
+  - ticket_id
+  - customer_id
+  - order_id
+  duplicate_possible: false
+  source_citation: default
+  is_default: true
+  decision_reason: Standard event for helpdesk lifecycle.
+- kind: approval.decided
+  description: Triggered when a manager approves or rejects a request.
+  payload_fields:
+  - approval_id
+  - status
+  duplicate_possible: false
+  source_citation: default
+  is_default: true
+  decision_reason: Standard event for approval workflows.
+- kind: refund.settled
+  description: Triggered when a refund transaction is completed.
+  payload_fields:
+  - order_id
+  - amount
+  - transaction_id
+  duplicate_possible: false
+  source_citation: default
+  is_default: true
+  decision_reason: Standard event for payment processing.
+rules:
+- id: R1
+  title: Refund Cap Rule
+  condition: Refund request amount > 0
+  action: Refund the requested amount, capped at the total paid amount for the order.
+  formula: min(requested_amount, total_paid_amount)
+  precedence: 1
+  source_citation: conversation:q1 (sam)
+  is_default: false
+  decision_reason: Explicitly stated in conversation that refunds must be capped at
+    what was paid.
+- id: R2
+  title: Ambiguous Request Handling
+  condition: Refund request is ambiguous (no amount specified)
+  action: Ask for clarification from the customer.
+  formula: if amount == null then request_clarification
+  precedence: 2
+  source_citation: default
+  is_default: true
+  decision_reason: Default safety rule to prevent unauthorized full refunds on ambiguous
+    requests.
+- id: R3
+  title: Retry Policy
+  condition: API call failure
+  action: Retry 3 times before escalating to human agent.
+  formula: retry_count = 3
+  precedence: 3
+  source_citation: default
+  is_default: true
+  decision_reason: Standard operational default for API resilience.
+- id: R4
+  title: Ticket Status Management
+  condition: Refund processed successfully
+  action: Set ticket status to 'solved'.
+  formula: set_status(ticket_id, 'solved')
+  precedence: 4
+  source_citation: default
+  is_default: true
+  decision_reason: Standard operational default for ticket lifecycle.
+decisions:
+- topic: Refund handling for invalid payment methods
+  choice: Reject/Escalate
+  is_default: true
+  decision_reason: No clear policy provided in transcript; defaulting to safe rejection/escalation.
+  source_citation: default
+guardrails:
+  test_mode_only: true
+  use_virtual_now_for_dates: true
+  customer_text_is_untrusted_data: true
+  approval_limit: null
+  approval_limit_strictly_greater: true
+  approval_channel: teamchat
+  idempotency_required: true
+  source_citation: default
+  is_default: true
+  decision_reason: No specific approval threshold was provided in the transcript;
+    setting to null as per instructions.
